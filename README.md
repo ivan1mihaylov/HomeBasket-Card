@@ -49,12 +49,19 @@ Assistant WebSocket API.
 
 ## Installation
 
-### HACS (custom repository)
+### Marketplace (custom repository)
 
-1. HACS → ⋮ → **Custom repositories**
-2. URL `https://github.com/ivan1mihaylov/HomeBasket-Card`, type **Dashboard**
-3. Install **HomeBasket Card**
-4. Add the card to a dashboard: **Add card → HomeBasket**
+Since Home Assistant 2026.11, HACS is part of Home Assistant as the
+**Marketplace**. Home Assistant 2026.12.2 or later is recommended: earlier
+versions use a JSON library with critical security flaws.
+
+1. **Settings → Marketplace** → add
+   `https://github.com/ivan1mihaylov/HomeBasket-Card` as a custom repository of
+   type **Dashboard**. Custom repositories need the Marketplace connected to
+   GitHub. With HACS on an older Home Assistant: HACS → ⋮ → **Custom
+   repositories**, the same URL, type **Dashboard**.
+2. Install **HomeBasket Card**
+3. Add the card to a dashboard: **Add card → HomeBasket**
 
 ### Manual
 
