@@ -194,10 +194,18 @@ only thing that goes back out to Open Food Facts.
           │ no
           ▼
    Open Food Facts ──found──▶ remembered ──▶ shopping list
-          │ not found
-          ▼
-   the card asks you for a name, then remembers it
+          │ not found                 ▲
+          ▼                           │ found later
+   the card asks you        no answer from the databases:
+   for a name, then         waits in the strip as "Looking
+   remembers it             again" until they answer
 ```
+
+When the product databases do not answer — no internet, a timeout — the card
+does not ask for a name as if the product did not exist. It says so, and the
+code waits in the recent strip marked **Looking again** while HomeBasket asks
+again by itself; it can still be named by hand from there. This needs
+HomeBasket 0.12.0 or later.
 
 The second scan of the same product never asks again — it goes straight to the
 list, offline, and lands in the recent strip, so one product after another can
@@ -270,6 +278,11 @@ required for it to work at all:
 - an **HTTPS** connection (Nabu Casa, a reverse proxy, or a local certificate);
 - camera permission for Home Assistant.
 
+For a dark cupboard, a **light** button in the corner of the picture turns on
+the phone's flashlight. It appears only when the camera says it has one it can
+switch — Chrome and the Companion app on Android; Safari, and so every browser
+on an iPhone, cannot.
+
 **Safari and iOS** have no `BarcodeDetector` of their own. The HomeBasket
 integration ships one and serves it from your own installation, so scanning
 works there too with nothing to set up — the card loads it only when the
@@ -281,6 +294,13 @@ To use a build of your own instead:
 type: custom:homebasket-card
 zxing_url: /local/homebasket/zxing.min.js
 ```
+
+## Development
+
+The camera code — everything between `shared scanner: begin` and
+`shared scanner: end` in `dist/homebasket-card.js` — is the same, character for
+character, as in HomeBasket Lists' card. **Validate** compares the two and
+warns when they drift apart, so a fix to scanning reaches both.
 
 ## License
 

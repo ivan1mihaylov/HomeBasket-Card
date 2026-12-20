@@ -9,7 +9,7 @@
  * https://github.com/ivan1mihaylov/HomeBasket-Card
  */
 
-const VERSION = '0.11.5';
+const VERSION = '0.12.0';
 
 /* ------------------------------------------------------------------ *
  * Translations
@@ -73,6 +73,9 @@ const TRANSLATIONS = {
     lookingUp: 'Looking the barcode up…',
     lookedUp: 'Updated from Open Food Facts',
     lookupEmpty: 'Open Food Facts does not know this barcode.',
+    lookupFailed: 'The product databases are not answering. Try again later.',
+    lookupLater: (code) => `The product databases are not answering. ${code} waits here and is looked up again by itself.`,
+    retrying: 'Looking again',
     dismissScan: 'Remove from recent scans',
     similar: 'Similar products',
     similarHint:
@@ -158,6 +161,8 @@ const TRANSLATIONS = {
       'Camera access was denied. Allow it for Home Assistant and try again.',
     cameraFailed: (message) => `Could not start the camera: ${message}`,
     cameraRetry: 'Open the camera',
+    torchOn: 'Turn the light on',
+    torchOff: 'Turn the light off',
     cameraNeedsTap: 'Tap below to start the camera.',
     cameraInsecure:
       'The camera needs a secure connection. Open Home Assistant over HTTPS.',
@@ -222,6 +227,9 @@ const TRANSLATIONS = {
     lookingUp: 'Търсене на баркода…',
     lookedUp: 'Обновено от Open Food Facts',
     lookupEmpty: 'Open Food Facts не познава този баркод.',
+    lookupFailed: 'Базите с продукти не отговарят. Опитай пак по-късно.',
+    lookupLater: (code) => `Базите с продукти не отговарят. ${code} чака тук и ще бъде потърсен пак сам.`,
+    retrying: 'Ще се търси пак',
     dismissScan: 'Премахни от сканиранията',
     similar: 'Сходни продукти',
     similarHint:
@@ -307,6 +315,8 @@ const TRANSLATIONS = {
       'Достъпът до камерата е отказан. Разреши го за Home Assistant и опитай пак.',
     cameraFailed: (message) => `Камерата не тръгна: ${message}`,
     cameraRetry: 'Отвори камерата',
+    torchOn: 'Включи фенерчето',
+    torchOff: 'Изключи фенерчето',
     cameraNeedsTap: 'Натисни отдолу, за да пуснеш камерата.',
     cameraInsecure:
       'Камерата изисква защитена връзка. Отвори Home Assistant през HTTPS.',
@@ -881,6 +891,25 @@ const STYLES = `
   .camera.live .reticle { opacity: 1; }
   .camera:not(.live) { cursor: pointer; }
   .camera + .hint { margin-top: 10px; }
+  /* The camera's light, over the picture; only there when the camera has one. */
+  .camera .torch {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    cursor: pointer;
+  }
+  .camera .torch[hidden] { display: none; }
+  .camera .torch.on { background: #fff; color: #000; }
+  .camera .torch svg { width: 24px; height: 24px; fill: currentColor; }
   .camera .reticle {
     position: absolute;
     inset: 22% 10%;
@@ -951,6 +980,7 @@ const ICONS = {
   image:
     'M21 3H3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3l4.5-6 3 4L14 13l7 6z',
   check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  flashlight: 'M9 10 6 5h12l-3 5H9zm9-6H6V2h12v2zM9 22V11h6v11H9zm3-9a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
   close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
 };
 
@@ -1236,19 +1266,6 @@ function readPhoto(file, maxSize = 320) {
   });
 }
 
-/* ------------------------------------------------------------------ *
- * Camera scanning
- *
- * Uses the browser's native BarcodeDetector when available (Chrome, Edge and
- * the Android Home Assistant Companion app). Browsers without it - Safari and
- * therefore iOS - fall back to a barcode reader the HomeBasket integration
- * serves from your own installation. Nothing is fetched from a third party:
- * the camera is pointed at what is in your kitchen, and that should not need
- * a CDN to be read. `zxing_url` still overrides it, for a build of your own.
- * ------------------------------------------------------------------ */
-
-const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
-
 // A product a shopping list configured has no barcode; HomeBasket keys it by
 // something of its own instead, which is never shown as one.
 const LOCAL_PREFIX = 'local:';
@@ -1262,8 +1279,28 @@ const DEPARTMENTS = [
 ];
 const DEFAULT_DEPARTMENT = 'groceries';
 
-// Where the integration publishes the reader it ships.
-const ZXING_URL = '/homebasket/zxing.min.js';
+// Where the HomeBasket integration publishes the barcode reader it ships, for
+// browsers without one of their own.
+const READER_URLS = ['/homebasket/zxing.min.js'];
+
+/* ------------------------------------------------------------------ *
+ * Camera scanning - shared scanner: begin
+ *
+ * Everything from here to "shared scanner: end" is the same, character for
+ * character, in HomeBasket Card and in HomeBasket Lists' card, and each
+ * repository's Validate warns when the two drift apart: a fix to scanning
+ * belongs in both. What differs between the cards - READER_URLS, the icons,
+ * the words - is defined outside it.
+ *
+ * Uses the browser's native BarcodeDetector when available (Chrome, Edge and
+ * the Android Home Assistant Companion app). Browsers without it - Safari and
+ * therefore iOS - fall back to a barcode reader the integration serves from
+ * your own installation. Nothing is fetched from a third party: the camera is
+ * pointed at what is in your kitchen, and that should not need a CDN to be
+ * read. `zxing_url` still overrides it, for a build of your own.
+ * ------------------------------------------------------------------ */
+
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
 
 /** Report why scanning is unavailable, or null when it should work. */
 function scannerUnavailableReason(config, t) {
@@ -1272,32 +1309,35 @@ function scannerUnavailableReason(config, t) {
   return null;
 }
 
-/**
- * Load the barcode reader, and return what it exports.
- *
- * The file is a UMD build, so importing it as a module leaves the namespace
- * empty and puts the library on `window` instead - take whichever arrives.
- */
 function noReader(message) {
   const error = new Error(message);
   error.noDetector = true;
   return error;
 }
 
-async function loadReader(url) {
-  let namespace;
-  try {
-    namespace = await import(/* webpackIgnore: true */ url);
-  } catch (err) {
-    // An older integration does not serve one yet.
-    throw noReader(err.message);
+/**
+ * Load the barcode reader from the first address that has one.
+ *
+ * The file is a UMD build, so importing it as a module leaves the namespace
+ * empty and puts the library on `window` instead - take whichever arrives.
+ */
+async function loadReader(urls) {
+  let last = 'none tried';
+  for (const url of urls) {
+    try {
+      const namespace = await import(/* webpackIgnore: true */ url);
+      const exported = namespace && Object.keys(namespace).length
+        ? namespace.default || namespace
+        : null;
+      const library = exported?.BrowserMultiFormatReader ? exported : window.ZXing;
+      if (library?.BrowserMultiFormatReader) return library;
+      last = 'no barcode reader in ' + url;
+    } catch (err) {
+      // An older integration does not serve one yet.
+      last = err.message;
+    }
   }
-  const exported = namespace && Object.keys(namespace).length
-    ? namespace.default || namespace
-    : null;
-  const library = exported?.BrowserMultiFormatReader ? exported : window.ZXing;
-  if (!library?.BrowserMultiFormatReader) throw noReader('no barcode reader in ' + url);
-  return library;
+  throw noReader(last);
 }
 
 async function createDetector(config) {
@@ -1311,7 +1351,7 @@ async function createDetector(config) {
     };
   }
 
-  const library = await loadReader(config.zxing_url || ZXING_URL);
+  const library = await loadReader(config.zxing_url ? [config.zxing_url] : READER_URLS);
   const reader = new library.BrowserMultiFormatReader();
   return async (video) => {
     if (!video.videoWidth || !video.videoHeight) return null;
@@ -1321,6 +1361,19 @@ async function createDetector(config) {
       return null; // No barcode in this frame.
     }
   };
+}
+
+/**
+ * Return the camera's light switch, or null when the camera has none.
+ *
+ * Chrome on Android can turn on the light of a back camera through the video
+ * track; Safari, and so every browser on an iPhone, cannot - there is then no
+ * button at all rather than one that does nothing.
+ */
+function torchOf(stream) {
+  const track = stream?.getVideoTracks?.()[0];
+  if (!track?.getCapabilities?.().torch) return null;
+  return (on) => track.applyConstraints({ advanced: [{ torch: on }] });
 }
 
 /**
@@ -1334,11 +1387,18 @@ function scanWithCamera(root, config, t) {
     let settled = false;
 
     let frame = null;
+    let light = null;
     const stop = () => {
       clearInterval(timer);
+      // Stopping the track puts its light out too.
       stream?.getTracks().forEach((track) => track.stop());
       stream = null;
       frame?.classList.remove('live');
+      if (light) {
+        light.hidden = true;
+        light.classList.remove('on');
+        light.setAttribute('aria-pressed', 'false');
+      }
     };
     const finish = (code, close) => {
       if (settled) return;
@@ -1357,15 +1417,43 @@ function scanWithCamera(root, config, t) {
         // itself, and some browsers only hand over the camera after one, so
         // a failed start offers the tap rather than being a dead end.
         const retry = el('button', { class: 'btn block', text: t.cameraRetry, hidden: true });
+        // For a dark cupboard. Shown only once the camera says it has a light.
+        light = el('button', {
+          class: 'torch',
+          title: t.torchOn,
+          'aria-label': t.torchOn,
+          'aria-pressed': 'false',
+          hidden: true,
+        });
+        light.appendChild(icon('flashlight'));
         // A video element with nothing in it paints its own ground - white
         // here, a grey play button there - so it stays invisible until there
         // is a picture, and the black box shows in its place.
-        frame = el('div', { class: 'camera' }, video, el('div', { class: 'reticle' }));
+        frame = el('div', { class: 'camera' }, video, el('div', { class: 'reticle' }), light);
         content.append(
           frame,
           status,
           retry,
         );
+
+        let switchLight = null;
+        light.addEventListener('click', async (event) => {
+          // The frame behind it restarts a camera that is not running.
+          event.stopPropagation();
+          if (!switchLight) return;
+          const on = !light.classList.contains('on');
+          try {
+            await switchLight(on);
+          } catch {
+            // The camera said it had a light and then would not light it.
+            light.hidden = true;
+            return;
+          }
+          light.classList.toggle('on', on);
+          light.setAttribute('aria-pressed', String(on));
+          light.title = on ? t.torchOff : t.torchOn;
+          light.setAttribute('aria-label', light.title);
+        });
 
         let tapped = false;
         const start = async () => {
@@ -1380,6 +1468,10 @@ function scanWithCamera(root, config, t) {
             video.srcObject = stream;
             await video.play();
             frame.classList.add('live');
+            switchLight = torchOf(stream);
+            light.hidden = !switchLight;
+            light.title = t.torchOn;
+            light.setAttribute('aria-label', t.torchOn);
 
             const detect = await createDetector(config);
             status.textContent = t.cameraAim;
@@ -1431,6 +1523,8 @@ function scanWithCamera(root, config, t) {
     });
   });
 }
+
+/* ---- shared scanner: end ---- */
 
 /* ------------------------------------------------------------------ *
  * The card
@@ -1613,7 +1707,12 @@ class HomeBasketCard extends HTMLElement {
       });
       this._remember(result);
 
-      if (result.status === 'unknown' && !result.name) {
+      if (result.status === 'unknown' && !result.name && result.lookup_failed) {
+        // Not "nobody knows it": the databases did not answer. The code waits
+        // in the strip, is looked up again by the integration, and can still
+        // be named by hand from there.
+        toast(this.shadowRoot, t.lookupLater(code), true);
+      } else if (result.status === 'unknown' && !result.name) {
         await this._openProductDialog(code, null);
       } else {
         // A list that counts what is on it says how many there are now; a
@@ -1797,7 +1896,7 @@ class HomeBasketCard extends HTMLElement {
             try {
               const found = await this._call('homebasket/lookup', { code });
               if (!found.found) {
-                toast(this.shadowRoot, t.lookupEmpty, true);
+                toast(this.shadowRoot, found.lookup_failed ? t.lookupFailed : t.lookupEmpty, true);
                 return;
               }
               if (found.name) nameInput.value = found.name;
@@ -2193,8 +2292,9 @@ class HomeBasketCard extends HTMLElement {
     const load = async (refresh) => {
       body.replaceChildren(el('div', { class: 'empty', text: t.loading }));
       try {
-        const { details } = await this._call('homebasket/details', { code, refresh });
-        if (refresh) toast(this.shadowRoot, details ? t.lookedUp : t.lookupEmpty, !details);
+        const { details, lookup_failed: failed } = await this._call('homebasket/details', { code, refresh });
+        if (refresh)
+          toast(this.shadowRoot, details ? t.lookedUp : failed ? t.lookupFailed : t.lookupEmpty, !details);
         body.replaceChildren(
           details ? this._renderDetails(details, item, t) : el('div', { class: 'empty' }, el('p', { text: t.noDetails })),
         );
@@ -2539,7 +2639,7 @@ class HomeBasketCard extends HTMLElement {
             'div',
             { class: 'scan-card' },
             dismiss(item),
-            el('span', { class: 'tag muted', text: t.unknown }),
+            el('span', { class: 'tag muted', text: item.lookup_failed ? t.retrying : t.unknown }),
             el('div', { class: 'code', text: item.code }),
             el('button', {
               class: 'btn block',
